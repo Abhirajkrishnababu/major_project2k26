@@ -45,6 +45,17 @@ export function validateAndFixCode(code, filePath, context) {
 
     // --- JS/JSX-specific fixes ---
 
+    // Gemini occasionally splits the JSX close token across an arrow expression,
+    // emitting `=> / > handler(...)` instead of the valid `=> handler(...)`.
+    // This is never valid JavaScript and appears in event handlers, so repair it
+    // before the generated file is persisted.
+    const malformedArrowTokens = ["= />", "= / >", "=> / >", "=> />"];
+    if (malformedArrowTokens.some((token) => code.includes(token))) {
+        for (const token of malformedArrowTokens) code = code.replaceAll(token, "=> ");
+        code = code.replace(/=> {2,}/g, "=> ");
+        warnings.push(`${filePath}: Repaired malformed arrow handler syntax`);
+    }
+
     // 2. Fix `class=` → `className=` in JSX (but not inside strings or comments)
     // Match class= that appears inside JSX tags (after < and before >)
     const classFixRegex = /(<[a-zA-Z][^>]*?)\bclass=/g;
@@ -63,9 +74,11 @@ export function validateAndFixCode(code, filePath, context) {
     // 4. Self-close void elements that aren't self-closed
     for (const tag of VOID_ELEMENTS) {
         // Match <tag ... > that is NOT already self-closed (no / before >)
-        const voidRegex = new RegExp(`<${tag}(\\s[^>]*?)?(?<!/)>`, "gi");
+        // Do not treat the `>` in an arrow function (`=>`) inside a JSX
+        // attribute as the end of the opening tag.
+        const voidRegex = new RegExp(`<${tag}(\\s[^>]*?)?(?<![=/])>`, "gi");
         if (voidRegex.test(code)) {
-            code = code.replace(new RegExp(`<${tag}(\\s[^>]*?)?(?<!/)>`, "gi"), (match, attrs) => `<${tag}${attrs || ""} />`);
+            code = code.replace(new RegExp(`<${tag}(\\s[^>]*?)?(?<![=/])>`, "gi"), (match, attrs) => `<${tag}${attrs || ""} />`);
             warnings.push(`${filePath}: Self-closed <${tag}> elements`);
         }
     }
@@ -161,9 +174,9 @@ export function validateRevisionContent(content, filePath, op) {
 
     // Self-close void elements
     for (const tag of VOID_ELEMENTS) {
-        const voidRegex = new RegExp(`<${tag}(\\s[^>]*?)?(?<!/)>`, "gi");
+        const voidRegex = new RegExp(`<${tag}(\\s[^>]*?)?(?<![=/])>`, "gi");
         if (voidRegex.test(content)) {
-            content = content.replace(new RegExp(`<${tag}(\\s[^>]*?)?(?<!/)>`, "gi"), (match, attrs) => `<${tag}${attrs || ""} />`);
+            content = content.replace(new RegExp(`<${tag}(\\s[^>]*?)?(?<![=/])>`, "gi"), (match, attrs) => `<${tag}${attrs || ""} />`);
             warnings.push(`${filePath}: Self-closed <${tag}> in replacement`);
         }
     }

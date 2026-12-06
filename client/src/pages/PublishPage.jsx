@@ -51,11 +51,11 @@ const PublishPage = () => {
             to="/"
             className='inline-flex items-center gap-1.5 mt-6 px-4 py-2 text-sm font-medium text-white transition rounded-lg bg-zinc-900 hover:bg-zinc-800'
           >
-            Go to SiteSphere
+            Go to SiteCraft AI
           </Link>
 
           <p className='mt-10 text-xs text-zinc-400'>
-            © {new Date().getFullYear()} SiteSphere
+            © {new Date().getFullYear()} SiteCraft AI
           </p>
         </div>
       </div>

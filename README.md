@@ -1,151 +1,70 @@
-# SiteSphere
+# SiteCraft AI
 
-An AI website builder. Describe a website in plain English and get a working, editable, publishable React project.
+SiteCraft AI turns a plain-language website brief into an editable React project. It first creates a structured blueprint, then generates the planned files, previews them in the browser, and supports chat-based revisions and ZIP export.
 
-The project Formly grew out of — built to explore two-phase AI generation (plan, then per-file code generation), live in-browser editing via Sandpack, and full-stack cookie auth.
+## What it does
 
-## Features
+1. Captures the website type, intended audience, visual direction, and key sections as a reviewable blueprint.
+2. Plans a small React file tree and generates the files through the configured AI provider.
+3. Shows generation progress and runs the result in Sandpack for editing and preview.
+4. Lets the user revise the project by chat, export it as a ZIP, or publish a preview within the running app.
 
-- **Generate a website from a prompt** — e.g. "a portfolio with hero, about, projects, and contact sections" becomes a real React codebase of 5-11 files.
-- **Live code editing** — the generated project runs in-browser via Sandpack, with edits auto-saved to the database.
-- **Chat-based revisions** — ask the AI to change a section, add a feature, or fix a component; changes are applied as search/replace operations against the codebase.
-- **Export as a project** — download the whole project as a ZIP with a working `package.json` and Vite config.
-- **Publish and share** — publish a project to get a public URL where anyone can view the generated site.
+## Technology
 
-## Stack
+- React, Vite, Tailwind CSS, Sandpack
+- Node.js, Express, MongoDB Atlas
+- Coarena Model API or Google Gemini through the Vercel AI SDK
 
-**Backend:** Node.js, Express 4, MongoDB/Mongoose, JWT sessions (HTTP-only cookies), Zod, OpenRouter via Vercel AI SDK, `p-map` for concurrency-limited file generation.
+## Requirements
 
-**Frontend:** React 18, Vite, Tailwind CSS v4, Sandpack (`@codesandbox/sandpack-react`) for in-browser preview, React Router, Axios, React Hot Toast, Lucide icons.
+- Node.js 20.19 or newer and npm
+- A MongoDB connection for account and project storage. MongoDB Atlas offers a free cluster with limited capacity; see its current limits before relying on it.
+- A Coarena API key for the default free-tier model, or a Gemini API key when using the direct Gemini provider. Free model availability and quotas can change.
 
-## Architecture
+## Run locally on Windows
 
-```
-Client (React + Sandpack)
-    │  HTTP (axios, withCredentials)
-    ▼
-Server (Express)
-    ├── /api/auth       → authController
-    ├── /api/projects   → projectController (CRUD + generation)
-    │                    → chatController (AI revisions)
-    ├── middleware/     → authMiddleware
-    ├── services/       → ai.js (LLM calls), diff.js (search/replace),
-    │                     codeValidator.js, contentNormalizer.js
-    └── models/         → User, Project
-    ▼
-MongoDB
+From the project folder in PowerShell, create local settings files only if you do not already have them:
+
+```powershell
+if (!(Test-Path server/.env)) { Copy-Item server/.env.example server/.env }
+if (!(Test-Path client/.env)) { Copy-Item client/.env.example client/.env }
 ```
 
-**Two-phase generation:**
+Fill in `MONGODB_URI`, `COARENA_API_KEY`, and `JWT_SECRET` in `server/.env`. The Coarena key is read only by the server. Do not put it in a `VITE_` variable or commit either `.env` file.
 
-```
-POST /api/projects { prompt }
-  → Project.create({ status: "pending" })   responds 201 immediately
-  → runBackgroundGeneration() (no await)
-      Phase 1: plan file structure          → onPlan callback updates DB
-      Phase 2: generate files in parallel   → onFileStart / onFileComplete callbacks
-                                               (concurrency = 6, up to 2 retries)
-  → status: "completed", version = 1
-```
+In one terminal:
 
-The client polls every 2s while status is `pending`, `generating`, or `revising`.
-
-**Revision flow:**
-
-```
-POST /api/projects/:id/chat { prompt }
-  → reviseProject()      returns { operations, description }
-  → applyOperations()    create / update / delete file ops
-                          (search/replace with whitespace-normalized fallback)
-  → Project.save(...)    version + 1
-```
-
-## Design notes
-
-- **Two-phase generation.** Planning and per-file generation are separate, smaller AI calls — each more reliable than one large call, and the plan lets files generate in parallel without guessing dependencies.
-- **Concurrency-limited generation.** Files generate 6 at a time with retry rounds on failure; anything that never succeeds gets a placeholder, so a broken generation still produces a loadable project.
-- **Code validation pipeline.** Every generated file passes through `normalizeContent` (fixes double-escaped strings) and `validateAndFixCode` (nine regex-based fixes: `class` → `className`, self-closing void elements, ensuring a default export, correcting import paths against the known file tree, stripping TypeScript syntax, etc.). The import-path fix carries the most weight — the AI frequently references files by the wrong relative path, and the validator corrects it against the actual tree.
-- **Mixed-type files field.** `Project.files` is a `Schema.Types.Mixed` map, since file paths are dynamic and Mongoose can't validate the shape. Callers must call `project.markModified("files")` after mutating, or `.save()` silently skips the write.
-- **Search/replace revisions with fallback.** Updates send a `search` string that must exactly match a substring of the current file; on failure, the diff service retries with whitespace-normalized, line-by-line matching to tolerate minor indentation differences.
-
-## Running locally
-
-**Prerequisites:** Node 18+, MongoDB (local or Atlas), an OpenRouter API key.
-
-### Backend
-
-```bash
+```powershell
 cd server
-npm install
-```
-
-Create `server/.env`:
-
-```env
-PORT=3000
-NODE_ENV=development
-MONGODB_URI=mongodb+srv://user:pass@cluster.mongodb.net/sitesphere
-JWT_SECRET=your-long-random-secret
-ORIGINS=http://localhost:5173
-OPENROUTER_API_KEY=your-openrouter-key
-OPENROUTER_MODEL="cohere/north-mini-code:free"
-AI_MAX_CONCURRENCY=6
-```
-
-```bash
+npm ci
 npm run dev
 ```
 
-### Frontend
+In a second terminal:
 
-```bash
+```powershell
 cd client
-npm install
-```
-
-Create `client/.env`:
-
-```env
-VITE_API_URL=http://localhost:3000
-```
-
-```bash
+npm ci
 npm run dev
 ```
 
-Visit `http://localhost:5173`.
+Open the Vite URL shown in the client terminal. The API health check is at `http://localhost:3000/api/health`; it reports the selected AI provider and whether its key is configured without exposing secrets.
 
-## Project structure
+If the API starts before setup is complete, health checks still work. Registration and saved projects require the corresponding database settings. Website generation defaults to Coarena; set `COARENA_API_KEY` in `server/.env`. The default model is `deepseek-v4-1-flash-1017`; set `COARENA_MODEL` to another model available to your account if needed. To use Gemini directly, set `AI_PROVIDER=gemini` and configure `GEMINI_API_KEY` and `GEMINI_MODEL` instead.
 
-```
-server/
-├── config/db.js
-├── models/            (user, project)
-├── middleware/        (authMiddleware)
-├── controllers/       (authController, projectController, chatController)
-├── services/          (aiSchemas, prompts, ai, contentNormalizer, codeValidator, diff)
-├── routes/            (authRoutes, projectRoutes)
-└── server.js
+## Free-tier notes
 
-client/
-├── src/
-│   ├── api/api.js
-│   ├── components/    (PromptInput, ChatPanel, PreviewPanel, ...)
-│   ├── context/AppContext.jsx
-│   ├── pages/          (Home, AuthPage, BuilderPage, Preview, PublishPage)
-│   ├── App.jsx
-│   └── main.jsx
-└── index.html
-```
+Coarena's free models have daily usage allowances and may be unavailable or change. Coarena states that API requests and replies are stored and may be used in datasets it licenses, so use fictional content for testing and do not submit private or sensitive information. See [Coarena's Model API terms](https://coarena.ai/terms). MongoDB Atlas Free clusters have storage and feature limits. This project does not require a paid hosting provider for local development.
 
-## Known limitations
+To conserve free-tier requests, SiteCraft generates at most five files per project, sends model calls one at a time, and does not automatically repeat failed calls. A new project uses up to six model requests (one plan plus up to five files); chat revisions use additional requests. Provider limits can still pause generation. SiteCraft shows the provider's retry time when available and blocks retrying until then. It never switches to a paid model or enables billing automatically. Check your active limits in [Coarena's Model API page](https://coarena.ai/account/api).
 
-- Generation takes 30-90 seconds — 11 files at ~5s each with retries is inherently slow, so the client polls for progress.
-- AI code quality depends on the model.
-- A failed search/replace revision (e.g. from whitespace drift) is logged and skipped rather than silently corrupting the file.
-- No live collaboration — one user editing a project at a time; concurrent edits would race.
-- Sandpack remounts on every version bump, losing scroll position and cursor state.
+## Source and attribution
 
-## License
+This project is based on [SiteSphere by alibahja](https://github.com/alibahja/SiteSphere), used under the MIT License. The original license and copyright notice are retained in [LICENSE](LICENSE), and the inherited Git history is preserved. SiteCraft-specific work includes the Coarena and Gemini provider options, structured website blueprint, free-tier-friendly generation settings, health diagnostics, setup guidance, and product identity. See [NOTICE.md](NOTICE.md).
 
-MIT
+## Current limits
+
+- Free model limits or provider availability can prevent or slow generation; check the error shown in the builder and selected provider's usage page.
+- Account and project storage require a working MongoDB connection.
+- “Publish” creates a shareable route served by this app; it is not a separate hosted deployment service.
+- Review generated code before using it in a public or production site.

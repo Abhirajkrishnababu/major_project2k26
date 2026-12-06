@@ -1,13 +1,15 @@
-import React from 'react'
+import React, { lazy, Suspense } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Toaster } from 'react-hot-toast'
 
 import { AuthLayout, GuestLayout } from './pages/Layout'
-import AuthPage from './pages/AuthPage'
 import Home from './pages/Home'           // ✅ fixed: was lucide icon
-import BuilderPage from './pages/BuilderPage'
-import Preview from './pages/Preview'
-import PublishPage from './pages/PublishPage'
+import Loading from './components/Loading'
+
+const AuthPage = lazy(() => import('./pages/AuthPage'))
+const BuilderPage = lazy(() => import('./pages/BuilderPage'))
+const Preview = lazy(() => import('./pages/Preview'))
+const PublishPage = lazy(() => import('./pages/PublishPage'))
 
 const App = () => {
   return (
@@ -36,26 +38,28 @@ const App = () => {
         }}
       />
 
-      <Routes>
-        {/* Login Routes */}
-        <Route element={<GuestLayout />}>
-          <Route path='/login' element={<AuthPage mode="login" />} />
-          <Route path='/register' element={<AuthPage mode="register" />} />
-        </Route>
+      <Suspense fallback={<Loading />}>
+        <Routes>
+          {/* Login Routes */}
+          <Route element={<GuestLayout />}>
+            <Route path='/login' element={<AuthPage mode="login" />} />
+            <Route path='/register' element={<AuthPage mode="register" />} />
+          </Route>
 
-        {/* Protected Routes */}
-        <Route element={<AuthLayout />}>
-          <Route path='/' element={<Home />} />
-          <Route path='/builder/:id' element={<BuilderPage />} />
-          <Route path='/preview/:id' element={<Preview />} />
-        </Route>
+          {/* Protected Routes */}
+          <Route element={<AuthLayout />}>
+            <Route path='/' element={<Home />} />
+            <Route path='/builder/:id' element={<BuilderPage />} />
+            <Route path='/preview/:id' element={<Preview />} />
+          </Route>
 
-        {/* Public Routes */}
-        <Route path='/publish/:id' element={<PublishPage />} />
+          {/* Public Routes */}
+          <Route path='/publish/:id' element={<PublishPage />} />
 
-        {/* Catch-all */}
-        <Route path='*' element={<Navigate to='/' replace />} />
-      </Routes>
+          {/* Catch-all */}
+          <Route path='*' element={<Navigate to='/' replace />} />
+        </Routes>
+      </Suspense>
     </>
   )
 }

@@ -6,7 +6,7 @@ import React from 'react'
 
 const BuilderHeader = ({
   projectName, version, showCode, publishing,
-  onToggleShowCode, onOpenPreview, onPublish, onDownload, onBack, onLogout,
+  onToggleShowCode, onOpenPreview, onPublish, onDownload, onBack, onLogout, onSaveVersion, onVersions,
 }) => {
   return (
     <header className='flex items-center justify-between h-14 px-4 border-b bg-white shrink-0 border-zinc-200'>
@@ -19,7 +19,7 @@ const BuilderHeader = ({
         >
           <ArrowLeftIcon size={16} />
         </button>
-        <img src="/logo.svg" alt="SiteSphere" className='size-5' />
+        <img src="/sitecraft-mark.svg" alt="SiteCraft AI" className='size-5' />
         <div className='flex items-center min-w-0 gap-2'>
           <span className='text-sm font-medium truncate text-zinc-900'>
             {projectName}
@@ -50,6 +50,18 @@ const BuilderHeader = ({
           <ExternalLinkIcon size={14} /> Open Preview
         </button>
 
+        <button
+          onClick={onSaveVersion}
+          className='px-3 py-1.5 text-xs font-medium text-zinc-700 transition bg-white border rounded-md border-zinc-200 hover:bg-zinc-50'
+        >
+          Save version
+        </button>
+        <button
+          onClick={onVersions}
+          className='px-3 py-1.5 text-xs font-medium text-zinc-700 transition bg-white border rounded-md border-zinc-200 hover:bg-zinc-50'
+        >
+          Versions
+        </button>
         <button
           onClick={onPublish}
           disabled={publishing}

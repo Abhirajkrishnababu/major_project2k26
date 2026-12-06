@@ -3,6 +3,7 @@ import {
   SandpackCodeEditor, SandpackLayout, SandpackPreview,
   SandpackProvider, useSandpack
 } from '@codesandbox/sandpack-react'
+import { MonitorIcon, SmartphoneIcon, TabletIcon } from 'lucide-react'
 import { detectDependencies } from '../utils/sandpackUtils'
 import { useAppContext } from '../context/AppContext';
 import SandPackErrorMonitor from './SandPackErrorMonitor';
@@ -44,6 +45,7 @@ function SandpackFileWatcher({ onLiveFilesChange }) {
 }
 
 const PreviewPanel = ({ project, activeFile, showCode }) => {
+  const [viewport, setViewport] = useState('desktop')
   const [showErrorOverlay, setShowErrorOverlay] = useState(true)
   const [liveFiles, setLiveFiles] = useState(project.files)
   const [prevProjectKey, setPrevProjectKey] = useState(
@@ -78,9 +80,17 @@ const PreviewPanel = ({ project, activeFile, showCode }) => {
   const dependencies = useMemo(() => detectDependencies(liveFiles), [liveFiles])
 
   return (
-    <div className='w-full h-full bg-white'>
+    <div className='flex h-full w-full flex-col bg-zinc-100'>
+      <div className="flex h-10 shrink-0 items-center justify-center gap-1 border-b bg-white">
+        {[['desktop', MonitorIcon, 'Desktop'], ['tablet', TabletIcon, 'Tablet'], ['mobile', SmartphoneIcon, 'Mobile']].map(([size, Icon, label]) => (
+          <button key={size} type="button" aria-label={`${label} preview`} aria-pressed={viewport === size} onClick={() => setViewport(size)} className={`rounded-md p-1.5 ${viewport === size ? 'bg-zinc-900 text-white' : 'text-zinc-500 hover:bg-zinc-100'}`}>
+            <Icon size={16} />
+          </button>
+        ))}
+      </div>
+      <div className={`min-h-0 flex-1 overflow-hidden ${viewport !== 'desktop' ? 'mx-auto my-3 rounded-xl border-[5px] border-zinc-800 shadow-lg' : 'w-full'}`} style={viewport === 'mobile' ? { width: '390px', maxWidth: 'calc(100% - 24px)' } : viewport === 'tablet' ? { width: '768px', maxWidth: 'calc(100% - 24px)' } : undefined}>
       <SandpackProvider
-        key={project._id}
+        key={`${project._id}-${project.version}`}
         template='react'
         files={sandpackFiles}
         customSetup={{ dependencies }}
@@ -120,6 +130,7 @@ const PreviewPanel = ({ project, activeFile, showCode }) => {
           />
         </SandpackLayout>
       </SandpackProvider>
+      </div>
     </div>
   )
 }

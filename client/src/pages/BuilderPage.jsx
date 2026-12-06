@@ -20,6 +20,9 @@ const BuilderPage = () => {
   const [leftTab, setLeftTab] = useState("chat");
   const [publishing, setPublishing] = useState(false);
   const [publishUrl, setPublishUrl] = useState(null);
+  const [savedVersions, setSavedVersions] = useState([]);
+  const [showVersions, setShowVersions] = useState(false);
+  const [retrying, setRetrying] = useState(false);
 
   const {
     activeProject, loadingActiveProject, activeFile, showCode,
@@ -57,6 +60,52 @@ const BuilderPage = () => {
     exportProjectZip(activeProject)
   }
 
+  const handleSaveVersion = async () => {
+    const label = window.prompt("Name this restore point", `Version ${activeProject.version}`);
+    if (label === null) return;
+    try {
+      await api.post(`/api/projects/${id}/versions`, { label });
+      toast.success("Restore point saved");
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Could not save restore point");
+    }
+  }
+
+  const handleVersions = async () => {
+    try {
+      const { data } = await api.get(`/api/projects/${id}/versions`);
+      setSavedVersions(data.versions);
+      setShowVersions(true);
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Could not load restore points");
+    }
+  }
+
+  const handleRetryGeneration = async () => {
+    setRetrying(true);
+    try {
+      await api.post(`/api/projects/${id}/retry`);
+      await loadProject(id);
+      toast.success("Generation restarted with the original prompt");
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Could not restart generation");
+    } finally {
+      setRetrying(false);
+    }
+  }
+
+  const handleRestore = async (versionId) => {
+    if (!window.confirm("Restore these files? Current code will be replaced.")) return;
+    try {
+      await api.post(`/api/projects/${id}/versions/${versionId}/restore`);
+      await loadProject(id);
+      setShowVersions(false);
+      toast.success("Restore point applied");
+    } catch (err) {
+      toast.error(err?.response?.data?.error || "Could not restore this version");
+    }
+  }
+
   if (loadingActiveProject || !activeProject) {
     return <Loading />
   }
@@ -75,6 +124,8 @@ const BuilderPage = () => {
         onDownload={handleDownload}
         onBack={() => navigate("/")}
         onLogout={logout}
+        onSaveVersion={handleSaveVersion}
+        onVersions={handleVersions}
       />
 
       {/* Main Layout */}
@@ -131,7 +182,7 @@ const BuilderPage = () => {
           {activeProject.status === "generating" ||
           activeProject.status === "pending" ||
           activeProject.status === "failed" ? (
-            <AgentProgressDashboard project={activeProject} />
+            <AgentProgressDashboard project={activeProject} onRetry={handleRetryGeneration} retrying={retrying} />
           ) : (
             <PreviewPanel
               project={activeProject}
@@ -147,6 +198,14 @@ const BuilderPage = () => {
           publishUrl={publishUrl}
           onClose={() => setPublishUrl(null)}
         />
+      )}
+      {showVersions && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true" aria-label="Saved restore points">
+          <div className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+            <div className="mb-4 flex items-center justify-between"><h2 className="font-semibold">Saved restore points</h2><button onClick={() => setShowVersions(false)} className="text-sm text-zinc-500">Close</button></div>
+            {savedVersions.length ? <ul className="max-h-80 space-y-2 overflow-auto">{savedVersions.map((snapshot) => <li key={snapshot.id} className="flex items-center justify-between rounded-lg border p-3"><div><p className="text-sm font-medium">{snapshot.label}</p><p className="text-xs text-zinc-500">v{snapshot.version} · {new Date(snapshot.createdAt).toLocaleString()}</p></div><button onClick={() => handleRestore(snapshot.id)} className="rounded-md bg-zinc-900 px-3 py-1.5 text-xs text-white">Restore</button></li>)}</ul> : <p className="text-sm text-zinc-500">No restore points saved yet.</p>}
+          </div>
+        </div>
       )}
     </div>
   )

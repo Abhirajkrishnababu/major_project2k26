@@ -14,12 +14,21 @@ const PlannedFileSchema = new Schema({
   imports: { type: [String], default: [] },    // optional
 }, { _id: false }) 
 
+const VersionSnapshotSchema = new Schema({
+  label: { type: String, required: true, maxlength: 80 },
+  version: { type: Number, required: true },
+  files: { type: Schema.Types.Mixed, required: true },
+  createdAt: { type: Date, default: Date.now },
+}, { _id: true })
+
 const ProjectSchema = new Schema({
   name: { type: String, required: true, default: "Untitled Project" },
   description: { type: String, default: "" },
   files: { type: Schema.Types.Mixed, default: {} },
+  blueprint: { type: Schema.Types.Mixed, default: null },
   messages: { type: [MessageSchema], default: [] },
   version: { type: Number, default: 0 },
+  versions: { type: [VersionSnapshotSchema], default: [] },
   owner: { type: Schema.Types.ObjectId, ref: "User", required: true },
   published: { type: Boolean, default: false },
   publishedAt: { type: Date, default: null },                    //  new
@@ -32,6 +41,7 @@ const ProjectSchema = new Schema({
   filesGenerated: { type: [String], default: [] },
   currentFile: { type: String, default: null },
   error: { type: String, default: null },                        //  new
+  retryAfter: { type: Date, default: null },
 }, { timestamps: true })
 
 

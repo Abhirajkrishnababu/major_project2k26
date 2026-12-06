@@ -1,6 +1,6 @@
 // purpose:
-// Sets up the OpenRouter client (one-time on module load)
-// generateProject — creates a brand-new project (Phase 1: plan → Phase 2: write files in parallel with retries)
+// Configures the selected AI provider for project planning, code generation, and revisions.
+// generateProject — plans a project, then generates up to five files sequentially.
 // reviseProject — modifies an existing project using search/replace operations
 
 //Key architecture decision: this file never touches the database. It only:
@@ -8,7 +8,8 @@
 // Runs the returned code through normalizeContent and validateAndFixCode
 // Returns data to the caller
 
-import { createOpenAI } from '@ai-sdk/openai'  //builds openAI compatible client. Points it at OpenRouter
+import { createGoogleGenerativeAI } from '@ai-sdk/google'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { generateObject } from 'ai';   //The AI SDK function that calls an LLM and forces a JSON response matching a Zod schema.
 import pMap from "p-map"; //"Promise map" — like map() but with a concurrency limit. Runs 6 tasks at once instead of all 11.
 import { FileCodeSchema, FilePlanSchema, RevisionResultSchema } from './aiSchemas.js'; //The Zod shapes
@@ -16,21 +17,56 @@ import { buildFileCodeSystem, FILE_PLAN_SYSTEM, REVISE_SYSTEM } from './prompts.
 import { normalizeContent } from './contentNormalizer.js';   // fixes double escaped strings
 import { validateAndFixCode, validateRevisionContent } from './codeValidator.js';  //post generation fixes
 
-// --- Fail fast if env is misconfigured ---
-if (!process.env.OPENROUTER_API_KEY) {
-    throw new Error("OPENROUTER_API_KEY must be set in environment variables");
+const AI_PROVIDER = (process.env.AI_PROVIDER || "coarena").trim().toLowerCase();
+const MODEL = AI_PROVIDER === "coarena"
+    ? (process.env.COARENA_MODEL || "deepseek-v4-1-flash-1017")
+    : (process.env.GEMINI_MODEL || "gemini-3.7-flash");
+const MAX_CONCURRENCY = 1;
+let modelCallQueue = Promise.resolve();
+
+function serializeModelCall(call) {
+    const result = modelCallQueue.then(call);
+    modelCallQueue = result.catch(() => {});
+    return result;
 }
 
-// --- OpenRouter Model Client Setup ---
-const MODEL = process.env.OPENROUTER_MODEL || "openrouter/free";
-const MAX_CONCURRENCY = parseInt(process.env.AI_MAX_CONCURRENCY || "6", 10); //how many files to genrate at once. Default is 6
+function isQuotaError(error) {
+    return error?.status === 429 || error?.statusCode === 429 ||
+        /quota|resource_exhausted|too many requests/i.test(error?.message || "");
+}
 
-const openrouter = createOpenAI({
-    baseURL: "https://openrouter.ai/api/v1",
-    apiKey: process.env.OPENROUTER_API_KEY,
-});
+function getModel() {
+    if (AI_PROVIDER === "coarena") {
+        const apiKey = process.env.COARENA_API_KEY?.trim();
+        if (!apiKey || apiKey.startsWith("replace-with-")) {
+            const error = new Error("Add COARENA_API_KEY to server/.env to enable website generation.");
+            error.status = 503;
+            throw error;
+        }
 
-const model = openrouter(MODEL); // the configured instance passed through every generateObject call.
+        const coarena = createOpenAICompatible({
+            name: "coarena",
+            baseURL: "https://coarena.ai/api/v1",
+            apiKey,
+        });
+        return coarena(MODEL);
+    }
+
+    if (AI_PROVIDER !== "gemini") {
+        const error = new Error("AI_PROVIDER must be set to coarena or gemini in server/.env.");
+        error.status = 500;
+        throw error;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (!apiKey || apiKey.startsWith("replace-with-")) {
+        const error = new Error("Add GEMINI_API_KEY to server/.env to enable website generation.");
+        error.status = 503;
+        throw error;
+    }
+
+    return createGoogleGenerativeAI({ apiKey })(MODEL);
+}
 
 // Generate a single file's code. This is called by generateProject in Phase 2 once per file
 //file — the plan entry: { path, description, exports, imports }
@@ -45,13 +81,13 @@ async function generateSingleFile(file, allFiles, prompt, alreadyGeneratedFiles)
     const userMsg = `Project: ${prompt}\n\nWrite the complete code for: ${file.path}\nPurpose: ${file.description}`;
 
     console.log(`[AI] Creating file: ${file.path}...`);
-    const { object } = await generateObject({
-        model,
+    const { object } = await serializeModelCall(() => generateObject({
+        model: getModel(),
         schema: FileCodeSchema, //SDK converts Zod schema to JSON schema and passes it as response.format
         system,
         prompt: userMsg,
-        maxRetries: 2, // if the api failes (invalid JSON, rate limit) retry up to two times
-    });
+        maxRetries: 0,
+    }));
 
     let code = normalizeContent(object.code);
 
@@ -72,7 +108,7 @@ async function generateSingleFile(file, allFiles, prompt, alreadyGeneratedFiles)
     return { path: file.path, code };  // returns the path and code. Any warnings are logged out but not returned
 } 
 
-// Generate project files: plan first, then build files in order with fallback retries
+// Generate project files: plan first, then build a compact file set in order.
 // full generation pipeline. Returns { files, description }.
 // callbacks is { onPlan, onFileStart, onFileComplete } — passed in 
 // from projectController.runBackgroundGeneration so the controller can update the DB as things progress.
@@ -84,13 +120,13 @@ async function generateSingleFile(file, allFiles, prompt, alreadyGeneratedFiles)
 export async function generateProject(prompt, callbacks) {
     // Phase 1: Plan
     console.log(`[AI] Phase 1: Planning file structure for: "${prompt.slice(0, 80)}..."`);
-    const { object: plan } = await generateObject({
-        model,
+    const { object: plan } = await serializeModelCall(() => generateObject({
+        model: getModel(),
         schema: FilePlanSchema,
         system: FILE_PLAN_SYSTEM,
         prompt: `Plan a React website for: ${prompt}`,
-        maxRetries: 2,
-    });
+        maxRetries: 0,
+    }));
 
     // Guard: ensure plan.files is an array before mutating
     // if the AI returns garbage for files the next lines would throw. Gaurd replaces it with an empty string
@@ -98,25 +134,22 @@ export async function generateProject(prompt, callbacks) {
         plan.files = [];
     }
 
-    // the app assumes /App.js exists (that's the Sandpack entry point). If the AI forgot it, generation fails
-    // unshift puts /App.js first
-    if (!plan.files.find((f) => f.path === "/App.js")) {
-        plan.files.unshift({
-            path: "/App.js",
-            description: "Main application entry point",
-            exports: "default App",
-            imports: ["./styles.css"],
-        });
-    }
-    // push puts /style.css last
-    if (!plan.files.find((f) => f.path === "/styles.css")) {
-        plan.files.push({
-            path: "/styles.css",
-            description: "Global CSS: Google Font import, keyframe animations, utility classes",
-            exports: "none",
-            imports: [],
-        });
-    }
+    // Keep a predictable free-tier request budget: the entry point and stylesheet
+    // are mandatory, with at most three supporting components.
+    const plannedApp = plan.files.find((file) => file.path === "/App.js") || {
+        path: "/App.js",
+        description: "Main application entry point and primary website experience",
+        exports: "default App",
+        imports: ["./styles.css"],
+    };
+    const plannedStyles = plan.files.find((file) => file.path === "/styles.css") || {
+        path: "/styles.css",
+        description: "Global styles, typography, and responsive rules",
+        exports: "none",
+        imports: [],
+    };
+    const supportingFiles = plan.files.filter((file) => file.path !== "/App.js" && file.path !== "/styles.css").slice(0, 3);
+    plan.files = [plannedApp, plannedStyles, ...supportingFiles];
 
     //What the callback does (in projectController).
     //Updates DB: { status: "generating", filesPlanned: plan.files, name: plan.projectName }
@@ -125,16 +158,12 @@ export async function generateProject(prompt, callbacks) {
         await callbacks.onPlan(plan);
     }
 
-    console.log(`[AI] Phase 2: Generating ${plan.files.length} files in parallel (concurrency=${MAX_CONCURRENCY}): ${plan.files.map((f) => f.path).join(", ")}`);
+    console.log(`[AI] Phase 2: Generating ${plan.files.length} files sequentially: ${plan.files.map((f) => f.path).join(", ")}`);
 
     const files = {};
     let pendingFiles = plan.files.map((f) => ({ ...f }));  // let cause pendingFiles get reassignend in the loop below
     
-    // runs 3 rounds total:
-    // Round 0: all files
-    // Round 1: whatever failed in round 0
-    // Round 2: whatever failed in round 1
-    const maxRetryRounds = 2;
+    const maxRetryRounds = 0;
 
     for (let round = 0; round <= maxRetryRounds; round++) {
         if (pendingFiles.length === 0) break;
@@ -144,10 +173,12 @@ export async function generateProject(prompt, callbacks) {
                 `[AI] Retry round ${round}/${maxRetryRounds} for ${pendingFiles.length} failed files: ${pendingFiles.map((f) => f.path).join(", ")}`,
             );
         }
-        // How pMap works: like Array.map, but processes up to N items at a time. Here N = 6.
+        // Files are processed one at a time to prevent request bursts.
+        let quotaError = null;
         const results = await pMap(
             pendingFiles,
             async (file) => {
+                if (quotaError) return { success: false, file, error: quotaError };
                 try {
                     if (callbacks?.onFileStart) {
                         await callbacks.onFileStart(file.path); // DB update: { currentFile: path }
@@ -160,11 +191,14 @@ export async function generateProject(prompt, callbacks) {
                     }
                     return { success: true, file, result: singleResult };
                 } catch (err) {
+                    if (isQuotaError(err)) quotaError = err;
                     return { success: false, file, error: err };
                 }
             },
             { concurrency: MAX_CONCURRENCY },
         );
+
+        if (quotaError) throw quotaError;
 
         const failedFiles = [];
         for (const entry of results) {
@@ -178,38 +212,27 @@ export async function generateProject(prompt, callbacks) {
         }
         pendingFiles = failedFiles;
     }
-   //After all retries: if any file still failed, write a placeholder so the project doesn't break.
+   // Do not pretend a partial or placeholder build is complete. Let the UI offer a safe retry.
     if (pendingFiles.length > 0) {
         const failedPaths = pendingFiles.map((f) => f.path).join(", ");
-        console.error(`[AI] Failed to generate ${pendingFiles.length} files after all retry rounds: ${failedPaths}`);
-
-        //  Loop over EVERY failed file and write a placeholder for each
-        for (const f of pendingFiles) {
-            const ext = f.path.split(".").pop()?.toLowerCase();
-
-            if (ext === "css") {
-                files[f.path] = `/* ${f.description} — Generation failed, please retry */\n`;
-            } else {
-                files[f.path] =
-                    "import React from 'react';\n\n" +
-                    `// ⚠️ This file could not be generated. Please retry.\n` +
-                    `// Purpose: ${f.description}\n\n` +
-                    "export default function Placeholder() {\n" +
-                    "  return (\n" +
-                    "    <div className='p-8 text-center text-zinc-400'>\n" +
-                    "      <p>⚠️ Component failed to generate. Please try again.</p>\n" +
-                    "    </div>\n" +
-                    "  );\n" +
-                    "}\n";
-            }
-        }
+        throw new Error(`Could not generate these files in one attempt: ${failedPaths}. Check the selected AI provider's limits and retry when available.`);
     }
 
     if (!files["/App.js"]) {
         throw new Error("AI did not generate /App.js entry point");
     }
 
-    return { files, description: plan.projectDescription };
+    return {
+        files,
+        name: plan.projectName,
+        description: plan.projectDescription,
+        blueprint: {
+            websiteType: plan.websiteType,
+            targetAudience: plan.targetAudience,
+            visualDirection: plan.visualDirection,
+            keySections: plan.keySections,
+        },
+    };
 }
 
 // Purpose: modify an existing project based on a follow-up prompt. 
@@ -245,13 +268,13 @@ export async function reviseProject(prompt, manifest = [], relevantFiles = {}, r
 
     console.log("[AI] Revising project...");
 
-    const { object: rawParsed } = await generateObject({
-        model,
+    const { object: rawParsed } = await serializeModelCall(() => generateObject({
+        model: getModel(),
         schema: RevisionResultSchema,
         system: REVISE_SYSTEM,
         prompt: contextParts.join("\n"),
-        maxRetries: 2,
-    });
+        maxRetries: 0,
+    }));
 
     if (rawParsed && Array.isArray(rawParsed.operations)) {
         rawParsed.operations = rawParsed.operations.map((op) => {

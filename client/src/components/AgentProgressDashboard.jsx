@@ -1,10 +1,21 @@
 import { CheckCircle2Icon, CircleIcon, Loader2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
 
-export default function AgentProgressDashboard({ project }) {
+export default function AgentProgressDashboard({ project, onRetry, retrying = false }) {
   const planned = project.filesPlanned || [];
   const completed = project.filesGenerated || [];
   const current = project.currentFile;
   const isFailed = project.status === "failed";
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (!project.retryAfter) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [project.retryAfter]);
+  const retryWaitSeconds = project.retryAfter
+    ? Math.max(1, Math.ceil((new Date(project.retryAfter).getTime() - now) / 1000))
+    : 0;
+  const retryWaitLabel = `${Math.floor(retryWaitSeconds / 3600)}h ${Math.floor((retryWaitSeconds % 3600) / 60)}m ${retryWaitSeconds % 60}s`;
 
   const percent = planned.length
     ? Math.round((completed.length / planned.length) * 100)
@@ -36,6 +47,31 @@ export default function AgentProgressDashboard({ project }) {
             <span className="font-semibold">Error: </span>
             {project.error}
           </div>
+        )}
+
+        {isFailed && (
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-200 bg-zinc-50 p-3">
+            <p className="text-xs text-zinc-600">{retryWaitSeconds ? `Free API quota resets in ${retryWaitLabel}.` : "Retry this project using the same prompt."}</p>
+            <button type="button" onClick={onRetry} disabled={retrying || retryWaitSeconds > 0} className="rounded-md bg-zinc-900 px-3 py-2 text-xs font-medium text-white disabled:opacity-50">
+              {retrying ? "Starting…" : retryWaitSeconds ? "Please wait" : "Retry generation"}
+            </button>
+          </div>
+        )}
+
+        {project.blueprint && (
+          <section className="mb-6 rounded-xl border border-violet-100 bg-violet-50/60 p-4">
+            <p className="mb-2 text-[10px] font-semibold uppercase tracking-widest text-violet-700">SiteCraft blueprint</p>
+            <p className="text-sm font-semibold text-zinc-900">{project.blueprint.websiteType}</p>
+            <p className="mt-1 text-xs leading-relaxed text-zinc-600">{project.blueprint.visualDirection}</p>
+            <p className="mt-2 text-xs text-zinc-500">For: {project.blueprint.targetAudience}</p>
+            {project.blueprint.keySections?.length > 0 && (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {project.blueprint.keySections.map((section) => (
+                  <span key={section} className="rounded-full border border-violet-100 bg-white px-2 py-1 text-[10px] text-violet-800">{section}</span>
+                ))}
+              </div>
+            )}
+          </section>
         )}
 
         {/* Progress bar */}

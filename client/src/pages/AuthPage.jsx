@@ -148,7 +148,7 @@ const AuthPage = ({ mode }) => {
           <p className='mt-6 text-sm text-center text-slate-500'>
             {isLogin ? (
               <>
-                New to SiteSphere?{" "}
+                New to SiteCraft AI?{" "}
                 <Link
                   to='/register'
                   className='font-medium text-slate-900 underline-offset-4 hover:underline'

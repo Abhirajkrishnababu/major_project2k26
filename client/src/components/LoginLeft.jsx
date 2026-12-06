@@ -8,8 +8,8 @@ const LoginLeft = () => {
 
       {/* Logo */}
       <div className='relative flex items-center gap-2.5'>
-        <img src="/favicon1.svg" alt="SiteSphere logo" className='size-7' />
-        <span className='text-lg font-semibold tracking-tight'>SiteSphere</span>
+        <img src="/sitecraft-mark.svg" alt="SiteCraft AI logo" className='size-7' />
+        <span className='text-lg font-semibold tracking-tight'>SiteCraft AI</span>
       </div>
 
       {/* Copy */}
@@ -18,14 +18,14 @@ const LoginLeft = () => {
           Build your presence on the web
         </h2>
         <p className='mt-5 text-sm leading-relaxed text-white/75 xl:text-base'>
-          Describe what you need, preview instantly, and customize your site
-          in real time — clean JSX, verified layouts, and instant code export.
+          Turn a clear brief into a planned React project, preview it live, and
+          refine the result with code and chat.
         </p>
       </div>
 
       {/* Footer */}
       <p className='relative text-xs text-white/60'>
-        © {new Date().getFullYear()} SiteSphere. All rights reserved.
+        © {new Date().getFullYear()} SiteCraft AI.
       </p>
     </div>
   )

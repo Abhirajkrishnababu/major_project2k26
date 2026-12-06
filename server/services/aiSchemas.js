@@ -55,6 +55,10 @@ export const RevisionResultSchema = z.object({
 //  projectDescription: "A modern portfolio with hero, about, projects, and contact sections"
 //}
 export const FilePlanSchema = z.object({
+    websiteType: z.string().default("Website"),
+    targetAudience: z.string().default("General audience"),
+    visualDirection: z.string().default("Clear, accessible, and responsive"),
+    keySections: z.array(z.string()).default([]),
     files: z.array(
         z.object({
             path: z.string(), // where is the AI lives

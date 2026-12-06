@@ -227,6 +227,7 @@ Good copy makes design feel premium. Follow these rules:
 - Always use \`className\`, NOT \`class\`. Always use \`htmlFor\`, NOT \`for\`.
 - Self-close void HTML elements: <img />, <br />, <hr />, <input />, <link />, <meta />. Never output tags like \`<img>\` or \`<br>\` without the closing slash.
 - Ensure all open JSX tags (like \`<div>\`, \`<section>\`, \`<button>\`, etc.) are fully closed.
+- JavaScript arrow functions must use the exact operator \`=>\`. For JSX event handlers, write \`onChange={(e) => setValue(e.target.value)}\`. Never insert a slash or JSX closing token between \`=>\` and the handler; \`=> / >\` is invalid.
 - Never use TypeScript syntax (no interfaces, no types, no \`: React.FC\`, no \`as\`, no \`public/private\`). Output ONLY plain JavaScript/React.
 - Do NOT import packages that aren't react, react-dom, or standard sub-components.
 - Every component must return valid JSX wrapped in parentheses: \`return ( <div>...</div> );\`
@@ -270,8 +271,13 @@ Be minimal: only touch files that NEED to change.`;
 export const FILE_PLAN_SYSTEM = `${BASE_SYSTEM}
 
 You are planning which files to create for a React project.
-Respond with a JSON object listing every file needed, including their contract of imports and exports (so different files don't have mismatched component or default export signatures):
+First create a concise website brief, then list the files needed. The brief must capture the website type, intended audience, visual direction, and key sections. Keep the brief specific to the user's request; do not invent business claims, testimonials, or pricing details.
+Respond with a JSON object containing the brief and the file list. Include each file's imports and exports so files do not have mismatched component signatures:
 {
+  "websiteType": "Portfolio",
+  "targetAudience": "Hiring teams and potential clients",
+  "visualDirection": "Warm editorial layout with forest-green accents",
+  "keySections": ["Intro", "Selected work", "Contact"],
   "files": [
     { 
       "path": "/App.js", 
@@ -305,6 +311,8 @@ Rules:
 - Define "exports" indicating what this file will export (e.g., "default Header", "default Button"). Every JS/JSX component file must have EXACTLY ONE default export.
 - Define "imports" listing relative file imports this component relies on from the plan (e.g., ["./components/Header.js", "./styles.css"]).
 - Each description should be one sentence explaining what that file does
+- Keep every project to no more than 5 files total, including /App.js and /styles.css. Put the main experience in /App.js and add at most 3 reusable components. This keeps free-tier API calls low.
+- Prefer standard React, CSS, and browser APIs over adding external package dependencies.
 - Do NOT write any code — only plan the file list`;
 
 

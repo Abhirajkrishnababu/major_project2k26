@@ -7,6 +7,7 @@
 
 import express from "express"
 import "dotenv/config"
+import mongoose from "mongoose"
 import cors from "cors" //tells the vite frontend (localhost:5173 talk to the backend (localhost:3000)) without it the browser
 //blocks the requests
 
@@ -18,9 +19,18 @@ import projectRouter from "./routes/projectRoutes.js"
 
 const app = express() //creates an express application. uses methods like .get(), .post() .listen()
 
-// Connect to MongoDB before accepting requests. If a request arrives before Mongo connects it would hit User.findOne(...)
-// on an unconnected Mongoose instance 
-await connectToDatabase()
+// Start the API even before local setup is complete so /api/health remains useful.
+// Database-backed routes become available after MONGODB_URI is configured.
+const mongoUri = process.env.MONGODB_URI?.trim();
+if (mongoUri && !mongoUri.startsWith("replace-with-")) {
+  try {
+    await connectToDatabase()
+  } catch (err) {
+    console.error(`[Database] Connection failed: ${err.message}`)
+  }
+} else {
+  console.warn("[Database] MONGODB_URI is missing; database-backed routes are unavailable.")
+}
 
 // CORS — safe default + multi-origin support
 const origins = (process.env.ORIGINS || "http://localhost:5173")
@@ -47,6 +57,20 @@ if (process.env.NODE_ENV !== "production") {
 
 // Routes
 app.get("/", (_req, res) => res.send("server is live"))
+app.get("/api/health", (_req, res) => {
+  const aiProvider = (process.env.AI_PROVIDER || "coarena").trim().toLowerCase()
+  const aiConfigured = aiProvider === "coarena"
+    ? Boolean(process.env.COARENA_API_KEY?.trim() && !process.env.COARENA_API_KEY.trim().startsWith("replace-with-"))
+    : aiProvider === "gemini" && Boolean(process.env.GEMINI_API_KEY?.trim() && !process.env.GEMINI_API_KEY.trim().startsWith("replace-with-"))
+  res.json({
+    status: "ok",
+    service: "SiteCraft AI API",
+    databaseConnected: mongoose.connection.readyState === 1,
+    aiProvider,
+    aiModel: aiProvider === "coarena" ? (process.env.COARENA_MODEL || "deepseek-v4-1-flash-1017") : (process.env.GEMINI_MODEL || "gemini-3.7-flash"),
+    aiConfigured,
+  })
+})
 app.use("/api/auth", authRouter)
 app.use("/api/projects", projectRouter)
 

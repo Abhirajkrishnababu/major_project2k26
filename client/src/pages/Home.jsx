@@ -28,9 +28,9 @@ const Home = () => {
       <nav className='sticky top-0 z-30 border-b border-white/10 bg-black/30 backdrop-blur-md'>
         <div className='flex items-center justify-between max-w-6xl px-6 py-3.5 mx-auto'>
           <div className='flex items-center gap-2.5'>
-            <img src="/favicon1.svg" alt="SiteSphere" className='size-6' />
+            <img src="/sitecraft-mark.svg" alt="SiteCraft AI" className='size-6' />
             <span className='text-base font-semibold tracking-tight text-white'>
-              SiteSphere
+              SiteCraft AI
             </span>
           </div>
 
@@ -54,21 +54,21 @@ const Home = () => {
         <div className='flex flex-col items-center text-center'>
           {/* Promo badge */}
           <div className='inline-flex items-center gap-2 px-3 py-1 mb-8 text-xs rounded-full bg-white/10 border border-white/15 backdrop-blur-sm'>
-            <span className='px-2 py-0.5 text-[10px] font-bold tracking-wider rounded-full bg-amber-400 text-amber-950'>
-              PROMO
+            <span className='px-2 py-0.5 text-[10px] font-bold tracking-wider rounded-full bg-violet-300 text-violet-950'>
+              FREE TIER
             </span>
             <span className='pr-2 text-white/85'>
-              Create your first project for free
+              FREE AI MODEL
             </span>
           </div>
 
           {/* Title */}
           <h1 className='text-4xl font-bold leading-[1.05] tracking-tight text-white sm:text-5xl md:text-6xl'>
-            Let's build your app together
+            From idea to a site you can shape
           </h1>
           <p className='max-w-xl mt-6 text-base leading-relaxed text-white/70 sm:text-lg'>
-            Describe your idea and watch AI design, structure, and launch your
-            website — instantly. No coding required.
+            Describe the website you need. SiteCraft plans its structure, builds
+            the React files, and gives you a live preview you can refine.
           </p>
 
           {/* Prompt input */}
@@ -78,8 +78,12 @@ const Home = () => {
               loading={generatingProject}
               placeholder='Create a portfolio website'
               variant='glass'
+              structuredBrief
               autoFocus
             />
+            <p className='mt-3 text-xs text-white/55'>
+              Your brief is sent to the configured AI provider. Avoid including private or sensitive information; Coarena may store prompts and replies.
+            </p>
           </div>
 
           {/* Suggestion tags */}
@@ -155,7 +159,7 @@ const Home = () => {
       {/* Footer */}
       <footer className='border-t border-white/10'>
         <div className='max-w-6xl px-6 py-6 mx-auto text-xs text-center text-white/40'>
-          © {new Date().getFullYear()} SiteSphere — Build, preview, publish.
+          © {new Date().getFullYear()} SiteCraft AI — Plan, build, refine.
         </div>
       </footer>
     </div>

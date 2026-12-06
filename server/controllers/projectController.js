@@ -7,6 +7,41 @@ function hashContent(content) {  //creates a short fingerprint of a file's conte
   // Md5 algorithm (fast,fine for changed detection), produces a 32-char hex string then truncates to 12 chars.
 }
 
+function quotaRetryAt(error, baseTime = new Date()) {
+  const message = error?.message || "";
+  const headers = error?.responseHeaders || error?.headers;
+  const retryAfter = headers?.["retry-after"] || headers?.get?.("retry-after");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    const retryDate = Number.isFinite(seconds)
+      ? new Date(new Date(baseTime).getTime() + seconds * 1000)
+      : new Date(retryAfter);
+    if (!Number.isNaN(retryDate.getTime())) return retryDate;
+  }
+
+  if (!/quota|resource_exhausted|too many requests|free usage|insufficient_quota|daily limit|rate limit/i.test(message)) return null;
+  const wait = message.match(/retry in\s+(?:(\d+(?:\.\d+)?)h)?\s*(?:(\d+(?:\.\d+)?)m)?\s*(?:(\d+(?:\.\d+)?)s)?/i);
+  if (wait) {
+    const delayMs = (Number(wait[1] || 0) * 3600 + Number(wait[2] || 0) * 60 + Number(wait[3] || 0)) * 1000;
+    if (delayMs > 0) return new Date(new Date(baseTime).getTime() + delayMs);
+  }
+
+  if (/resets at\s+00:00\s+UTC/i.test(message)) {
+    const reset = new Date(baseTime);
+    reset.setUTCHours(24, 0, 0, 0);
+    return reset;
+  }
+  return null;
+}
+
+function getStoredQuotaRetryAt(project) {
+  if (project.retryAfter) return project.retryAfter;
+  const failureMessage = [...(project.messages || [])].reverse().find((message) =>
+    message.role === "assistant" && message.content.startsWith("Generation failed:")
+  );
+  return failureMessage ? quotaRetryAt({ message: project.error }, failureMessage.timestamp) : null;
+}
+
 // POST /api/projects
 export async function createProject(req, res) {
   try {
@@ -46,6 +81,7 @@ export async function createProject(req, res) {
       _id: project._id,
       name: project.name,
       description: project.description,
+      blueprint: project.blueprint,
       files: {},
       messages: project.messages,
       version: project.version,
@@ -58,6 +94,46 @@ export async function createProject(req, res) {
   } catch (err) {
     console.error("Create project error:", err);
     res.status(500).json({ error: "Internal server error" });
+  }
+}
+
+// POST /api/projects/:id/retry — restart a failed generation after its API quota resets.
+export async function retryProjectGeneration(req, res) {
+  try {
+    const project = await Project.findOne({ _id: req.params.id, owner: req.user.userId });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    if (project.status !== "failed") return res.status(409).json({ error: "Only failed generations can be retried" });
+    const retryAfter = getStoredQuotaRetryAt(project);
+    if (retryAfter && retryAfter > new Date()) {
+      if (!project.retryAfter) {
+        project.retryAfter = retryAfter;
+        await project.save();
+      }
+      return res.status(429).json({ error: "The selected AI provider's free-tier limit has not reset yet.", retryAfter });
+    }
+    const prompt = project.messages.find((message) => message.role === "user")?.content;
+    if (!prompt) return res.status(400).json({ error: "The original prompt is unavailable" });
+
+    project.status = "pending";
+    project.name = "Planning project...";
+    project.description = "";
+    project.files = {};
+    project.blueprint = null;
+    project.filesPlanned = [];
+    project.filesGenerated = [];
+    project.currentFile = null;
+    project.error = null;
+    project.retryAfter = null;
+    project.messages.push({ role: "assistant", content: "Retrying website generation…", timestamp: new Date() });
+    await project.save();
+
+    runBackgroundGeneration(project._id.toString(), prompt).catch((err) => {
+      console.error(`[Background AI] Retry failed for project ${project._id}:`, err);
+    });
+    res.status(202).json({ success: true, status: project.status });
+  } catch (err) {
+    console.error("Retry generation error:", err);
+    res.status(500).json({ error: "Could not retry generation" });
   }
 }
 
@@ -74,6 +150,13 @@ async function runBackgroundGeneration(projectId, prompt) {
 
         await Project.findByIdAndUpdate(projectId, {
           name: plan.projectName || "Generated Project",
+          description: plan.projectDescription || "",
+          blueprint: {
+            websiteType: plan.websiteType,
+            targetAudience: plan.targetAudience,
+            visualDirection: plan.visualDirection,
+            keySections: plan.keySections,
+          },
           status: "generating",
           filesPlanned: plan.files,
           $push: {
@@ -115,7 +198,8 @@ async function runBackgroundGeneration(projectId, prompt) {
     if (project) {
       project.status = "completed";
       project.version = 1; //first real version
-      if (result.description) project.name = result.description;  //update name from AI's plan to description
+      if (result.name) project.name = result.name;
+      if (result.description) project.description = result.description;
       project.messages.push({
         role: "assistant",
         content: "Website generation complete! You can view and edit the files.",
@@ -128,6 +212,7 @@ async function runBackgroundGeneration(projectId, prompt) {
     await Project.findByIdAndUpdate(projectId, {
       status: "failed",
       error: err.message,
+      retryAfter: quotaRetryAt(err),
       $push: {
         messages: {
           role: "assistant",
@@ -171,10 +256,20 @@ export async function getProject(req, res) {
       filesObj[path] = entry.content;
     }
 
+    let retryAfter = project.retryAfter;
+    if (!retryAfter && project.status === "failed") {
+      retryAfter = getStoredQuotaRetryAt(project);
+      if (retryAfter && retryAfter > new Date()) {
+        project.retryAfter = retryAfter;
+        await project.save();
+      }
+    }
+
     res.json({                                                     //  res
       _id: project._id,
       name: project.name,
       description: project.description,
+      blueprint: project.blueprint,
       files: filesObj,                                             //  no nesting
       messages: project.messages,
       version: project.version,
@@ -183,6 +278,7 @@ export async function getProject(req, res) {
       filesGenerated: project.filesGenerated,
       currentFile: project.currentFile,
       error: project.error,                                        //  include error
+      retryAfter,
       createdAt: project.createdAt,
       updatedAt: project.updatedAt,
     });
@@ -252,6 +348,54 @@ export async function updateProjectFiles(req, res) {
   } catch (err) {
     console.error("Update files error:", err);
     res.status(500).json({ error: "Internal server error" });
+  }
+}
+
+// POST /api/projects/:id/versions — preserve the current files as a named restore point.
+export async function saveProjectVersion(req, res) {
+  try {
+    const label = typeof req.body?.label === "string" ? req.body.label.trim().slice(0, 80) : "";
+    const project = await Project.findOne({ _id: req.params.id, owner: req.user.userId });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    if (!Object.keys(project.files || {}).length) return res.status(400).json({ error: "There are no files to save yet" });
+    project.versions.push({ label: label || `Saved version ${project.version}`, version: project.version, files: project.files.toObject?.() || project.files });
+    if (project.versions.length > 20) project.versions.splice(0, project.versions.length - 20);
+    await project.save();
+    res.status(201).json({ versions: project.versions.map(({ _id, label, version, createdAt }) => ({ id: _id, label, version, createdAt })) });
+  } catch (err) {
+    console.error("Save version error:", err);
+    res.status(500).json({ error: "Could not save this version" });
+  }
+}
+
+// GET /api/projects/:id/versions
+export async function listProjectVersions(req, res) {
+  try {
+    const project = await Project.findOne({ _id: req.params.id, owner: req.user.userId }, { versions: 1 });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    res.json({ versions: project.versions.map(({ _id, label, version, createdAt }) => ({ id: _id, label, version, createdAt })) });
+  } catch (err) {
+    console.error("List versions error:", err);
+    res.status(500).json({ error: "Could not load saved versions" });
+  }
+}
+
+// POST /api/projects/:id/versions/:versionId/restore
+export async function restoreProjectVersion(req, res) {
+  try {
+    const project = await Project.findOne({ _id: req.params.id, owner: req.user.userId });
+    if (!project) return res.status(404).json({ error: "Project not found" });
+    const snapshot = project.versions.id(req.params.versionId);
+    if (!snapshot) return res.status(404).json({ error: "Saved version not found" });
+    project.files = snapshot.files;
+    project.markModified("files");
+    project.version += 1;
+    await project.save();
+    const files = Object.fromEntries(Object.entries(project.files || {}).map(([path, entry]) => [path, entry.content]));
+    res.json({ success: true, version: project.version, files });
+  } catch (err) {
+    console.error("Restore version error:", err);
+    res.status(500).json({ error: "Could not restore this version" });
   }
 }
 
